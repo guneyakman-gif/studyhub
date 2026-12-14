@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#101323" />
+  <meta name="description" content="StudyHub AI is your all-in-one AI study companion." />
+  <title>StudyHub AI — Your study space</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css" />
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#" aria-label="StudyHub AI home">
+        <span class="brand-mark"><span></span><span></span><span></span></span>
+        <span>studyhub<span class="brand-ai">.ai</span></span>
+      </a>
+
+      <button class="new-chat" id="newChatBtn"><span class="plus-icon">＋</span> New study chat</button>
+
+      <div class="nav-label">WORKSPACE</div>
+      <nav class="nav-list" aria-label="Study tools">
+        <button class="nav-item active" data-mode="tutor"><span class="nav-icon">✳</span><span>AI Tutor</span><span class="nav-arrow">›</span></button>
+        <button class="nav-item" data-mode="homework"><span class="nav-icon">⌘</span><span>Homework helper</span></button>
+        <button class="nav-item" data-mode="summarize"><span class="nav-icon">▤</span><span>Smart summaries</span></button>
+        <button class="nav-item" data-mode="quiz"><span class="nav-icon">◈</span><span>Quiz generator</span></button>
+        <button class="nav-item" data-mode="planner"><span class="nav-icon">▦</span><span>Study planner</span></button>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="upgrade-card">
+          <div class="sparkle">✦</div>
+          <div class="upgrade-title">Your learning, in one place.</div>
+          <p>Ask questions, practise ideas, and make progress one step at a time.</p>
+        </div>
+        <div class="profile-row">
+          <div class="avatar">S</div>
+          <div class="profile-copy"><strong>Student</strong><span>Your study space</span></div>
+          <span class="profile-dots">•••</span>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <button class="mobile-menu" id="mobileMenu" aria-label="Open menu">☰</button>
+        <div class="breadcrumb">Workspace <span>/</span> <strong id="breadcrumbMode">AI Tutor</strong></div>
+        <div class="topbar-right">
+          <div class="status-pill"><span class="status-dot"></span> Your AI study partner</div>
+          <button class="icon-button" id="clearChatBtn" title="Clear chat" aria-label="Clear chat">↻</button>
+        </div>
+      </header>
+
+      <section class="workspace">
+        <div class="welcome-header">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-line"></span> LEARN A LITTLE BETTER, EVERY DAY</div>
+            <h1 id="pageTitle">What are we learning <span>today?</span></h1>
+            <p class="subtitle" id="pageSubtitle">Your personal AI tutor is ready. Bring a question, a tricky topic, or just your curiosity.</p>
+          </div>
+          <div class="header-orb" aria-hidden="true"><div class="orb-core">✳</div><i></i><b></b></div>
+        </div>
+
+        <div class="context-row">
+          <label class="select-wrap"><span>GRADE</span><select id="gradeSelect"><option value="Not specified">Choose grade</option><option>6th grade</option><option>7th grade</option><option>8th grade</option><option>9th grade</option><option>10th grade</option><option>11th grade</option><option>12th grade</option><option>University</option></select><span class="select-chevron">⌄</span></label>
+          <label class="select-wrap"><span>SUBJECT</span><select id="subjectSelect"><option>General</option><option>Mathematics</option><option>Science</option><option>Biology</option><option>Chemistry</option><option>Physics</option><option>History</option><option>Geography</option><option>English</option><option>Turkish</option><option>Literature</option><option>Computer science</option><option>German</option><option>Other</option></select><span class="select-chevron">⌄</span></label>
+          <div class="context-hint"><span>✦</span> Answers adapt to your level</div>
+        </div>
+
+        <div class="chat-card">
+          <div class="chat-topline">
+            <div class="chat-mode-icon" id="modeIcon">✳</div>
+            <div><strong id="chatModeTitle">AI Tutor</strong><span id="chatModeDescription">Understand concepts, not just answers.</span></div>
+            <div class="online-label"><span></span> READY</div>
+          </div>
+
+          <div class="chat-body" id="chatBody" aria-live="polite">
+            <div class="intro-panel" id="introPanel">
+              <div class="intro-icon">✧</div>
+              <h2>Hey there. What can I help you <span>figure out?</span></h2>
+              <p>Pick a starting point or type anything you're studying below.</p>
+              <div class="prompt-grid" id="promptGrid">
+                <button class="prompt-card" data-prompt="Explain a difficult topic to me step by step, starting with the basics."><span class="prompt-symbol purple">✳</span><span><strong>Explain a topic</strong><small>Make a tricky idea click</small></span><b>↗</b></button>
+                <button class="prompt-card" data-prompt="Help me understand and solve a homework question. Show me the steps."><span class="prompt-symbol blue">⌘</span><span><strong>Help with homework</strong><small>Work through it together</small></span><b>↗</b></button>
+                <button class="prompt-card" data-prompt="Turn my study material into clear revision notes. I'll paste it next."><span class="prompt-symbol orange">▤</span><span><strong>Make study notes</strong><small>Summarise the important bits</small></span><b>↗</b></button>
+                <button class="prompt-card" data-prompt="Make me a short practice quiz on my current subject. Ask one question at a time."><span class="prompt-symbol green">◈</span><span><strong>Test my knowledge</strong><small>Practise what you've learned</small></span><b>↗</b></button>
+              </div>
+            </div>
+            <div class="messages" id="messages"></div>
+          </div>
+
+          <div class="composer-area">
+            <div class="composer-box">
+              <textarea id="messageInput" rows="1" placeholder="Ask anything about your studies..." maxlength="5000" aria-label="Message StudyHub AI"></textarea>
+              <div class="composer-bottom">
+                <div class="composer-note"><span>↵</span> Enter to send · Shift + Enter for a new line</div>
+                <button class="send-button" id="sendBtn" aria-label="Send message"><span>Send</span><b>↑</b></button>
+              </div>
+            </div>
+            <p class="disclaimer">StudyHub AI can make mistakes. Check important facts with your class materials.</p>
+          </div>
+        </div>
+        <footer class="footer"><span>STUDYHUB AI</span><span>Made for curious minds <b>✦</b></span></footer>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+</body>
+</html>
