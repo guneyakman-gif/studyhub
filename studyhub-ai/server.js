@@ -20,11 +20,11 @@ app.use(express.static(path.join(__dirname, "public")));
 
 const chatLimiter = rateLimit({
   windowMs: 60 * 1000,
-  limit: 20,
+  limit: 8,
   standardHeaders: "draft-7",
   legacyHeaders: false,
   message: {
-    error: "Too many requests. Take a short break and try again."
+    error: "Too many requests. Please wait a moment before trying again."
   }
 });
 
@@ -37,10 +37,16 @@ const modeInstructions = {
 };
 
 function needsWebSearch(text) {
-  const pattern =
-    /\b(pdf|download|downloads|worksheet|worksheets|exam paper|past paper|answer key|official source|sources|source|website|websites|link|links|search|find|lookup)\b|lgs\s*\d{4}|tyt|ayt|yks|çıkmış\s+sorular|deneme\s+sınavı|çalışma\s+kağıdı|resm[iî]\s+kaynak|indir|ara\b|bul\b/i;
+  const patterns = [
+    /\b(pdf|worksheet|worksheets|past paper|exam paper|answer key|download|downloads)\b/i,
+    /\b(lgs|tyt|ayt|yks)\s*\d{4}\b/i,
+    /\b(çıkmış sorular|deneme sınavı|çalışma kağıdı|resm[iî] kaynak)\b/i,
+    /\b(latest|current|today|this week|right now|up-to-date|recent)\b/i,
+    /\b(find|search for|look for|get me|give me|send me)\s+(a\s+|the\s+)?(link|website|source|sources|pdf|worksheet|exam paper)\b/i,
+    /\b(official|direct)\s+(link|website|source|pdf)\b/i
+  ];
 
-  return pattern.test(text);
+  return patterns.some(pattern => pattern.test(text));
 }
 
 function getCitationLinks(response) {
@@ -98,14 +104,15 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
   if (
     !Array.isArray(messages) ||
     messages.length === 0 ||
-    messages.length > 14
+    messages.length > 6
   ) {
     return res.status(400).json({
-      error: "Send between 1 and 14 recent messages."
+      error: "Send between 1 and 6 recent messages."
     });
   }
 
   const cleanedMessages = [];
+  let totalCharacters = 0;
 
   for (const message of messages) {
     if (
@@ -120,9 +127,17 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
 
     const content = message.content.trim();
 
-    if (!content || content.length > 5000) {
+    if (!content || content.length > 4000) {
       return res.status(400).json({
-        error: "Each message must be between 1 and 5,000 characters."
+        error: "Each message must be between 1 and 4,000 characters."
+      });
+    }
+
+    totalCharacters += content.length;
+
+    if (totalCharacters > 10000) {
+      return res.status(400).json({
+        error: "This conversation is too long. Please start a new chat."
       });
     }
 
@@ -162,9 +177,10 @@ General instructions:
 - Be supportive, accurate, age-appropriate, and honest.
 - Do not request private personal information.
 - Encourage learning, not blind copying.
+- Keep answers focused and avoid unnecessary repetition.
 
 Web research instructions:
-- Use web search when the student requests documents, PDFs, exam papers, worksheets, websites, links, or current information.
+- Use web search only when the student requests external documents, PDFs, exam papers, worksheets, links, or current information.
 - Prioritize official and trustworthy educational sources.
 - For Turkish school materials, prioritize MEB and official government education websites.
 - Never invent URLs, documents, PDFs, or sources.
@@ -173,14 +189,15 @@ Web research instructions:
 - If you cannot find a reliable document, say so.
 - Include source citations.
 - Never claim to have verified a document if you have not.
-
-Display full source URLs clearly.`;
+- Display full source URLs clearly.`;
 
   const startedAt = Date.now();
 
   console.log("[MINDORA] Request started:", {
     mode,
     shouldSearch,
+    messageCount: cleanedMessages.length,
+    inputCharacters: totalCharacters,
     model: MODEL
   });
 
@@ -195,7 +212,7 @@ Display full source URLs clearly.`;
       model: MODEL,
       instructions,
       input: cleanedMessages,
-      max_output_tokens: 1200
+      max_output_tokens: 800
     };
 
     if (shouldSearch) {
@@ -237,6 +254,8 @@ Display full source URLs clearly.`;
         item => item.type === "web_search_call"
       ),
       citationCount: citations.length,
+      inputTokens: response.usage?.input_tokens ?? null,
+      outputTokens: response.usage?.output_tokens ?? null,
       durationMs: Date.now() - startedAt
     });
 
@@ -251,6 +270,12 @@ Display full source URLs clearly.`;
       requestId: error?.request_id ?? error?.requestID ?? null,
       durationMs: Date.now() - startedAt
     });
+
+    if (error?.status === 429) {
+      return res.status(429).json({
+        error: "MINDORA is temporarily at its AI rate limit. Please wait before trying again."
+      });
+    }
 
     if (error?.name === "APIConnectionTimeoutError") {
       return res.status(504).json({
