@@ -1,284 +1,294 @@
 
-const modeConfig = {
-  tutor: { title: "AI Tutor", description: "Understand concepts, not just answers.", pageTitle: "What are we learning", pageAccent: "today?", subtitle: "Your personal AI tutor is ready. Bring a question, a tricky topic, or just your curiosity.", icon: "✳" },
-  homework: { title: "Homework helper", description: "Work through questions, one step at a time.", pageTitle: "Let's tackle that", pageAccent: "homework.", subtitle: "Share the question you're working on and we'll figure it out together.", icon: "⌘" },
-  summarize: { title: "Smart summaries", description: "Turn class material into clear revision notes.", pageTitle: "Make your notes", pageAccent: "make sense.", subtitle: "Paste your material and turn it into clear, useful study notes.", icon: "▤" },
-  quiz: { title: "Quiz generator", description: "Practise actively and build confidence.", pageTitle: "Ready to test", pageAccent: "yourself?", subtitle: "Choose a topic and get practice questions at your level.", icon: "◈" },
-  planner: { title: "Study planner", description: "Make a realistic plan you can actually follow.", pageTitle: "Let's plan your", pageAccent: "next study session.", subtitle: "Tell me what you need to study and when it's due.", icon: "▦" }
+import "dotenv/config";
+import express from "express";
+import helmet from "helmet";
+import rateLimit from "express-rate-limit";
+import OpenAI from "openai";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+const MODEL = process.env.OPENAI_MODEL || "gpt-6-luna";
+
+app.set("trust proxy", 1);
+
+app.use(helmet());
+app.use(express.json({ limit: "40kb" }));
+app.use(express.static(path.join(__dirname, "public")));
+
+const chatLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 8,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: {
+    error: "Too many requests. Please wait a moment before trying again."
+  }
+});
+
+const modeInstructions = {
+  tutor: "You are MINDORA, a patient and encouraging personal tutor. Teach concepts clearly at the student's selected grade level. Start with intuition, explain step by step, use a simple example, and check understanding with one short question.",
+  homework: "You are MINDORA, a homework coach. Help the student understand and complete their own work. Explain reasoning step by step and point out common mistakes.",
+  summarize: "You are MINDORA, a study-notes assistant. Turn the student's material into accurate, organized notes with headings, key terms, explanations, and a compact recap. Never invent information.",
+  quiz: "You are MINDORA, a quiz creator. Create useful practice questions based on the student's topic and grade. Ask one question at a time unless a full quiz is requested.",
+  planner: "You are MINDORA, a realistic study-planning coach. Break schoolwork into manageable sessions with breaks. Leave room for sleep, meals, and downtime."
 };
 
-const state = { mode: "tutor", messages: [], busy: false };
+function needsWebSearch(text) {
+  const patterns = [
+    /\b(pdf|worksheet|worksheets|past paper|exam paper|answer key|download|downloads)\b/i,
+    /\b(lgs|tyt|ayt|yks)\s*\d{4}\b/i,
+    /\b(çıkmış sorular|deneme sınavı|çalışma kağıdı|resm[iî] kaynak)\b/i,
+    /\b(latest|current|today|this week|right now|up-to-date|recent)\b/i,
+    /\b(find|search for|look for|get me|give me|send me)\s+(a\s+|the\s+)?(link|website|source|sources|pdf|worksheet|exam paper)\b/i,
+    /\b(official|direct)\s+(link|website|source|pdf)\b/i
+  ];
 
-const $ = (id) => document.getElementById(id);
-const chatBody = $("chatBody");
-const messagesEl = $("messages");
-const introPanel = $("introPanel");
-const input = $("messageInput");
-const sendBtn = $("sendBtn");
-
-function showToast(message) {
-  const toast = $("toast");
-  toast.textContent = message;
-  toast.classList.add("show");
-  window.clearTimeout(showToast.timer);
-  showToast.timer = window.setTimeout(() => toast.classList.remove("show"), 2600);
+  return patterns.some(pattern => pattern.test(text));
 }
 
-function setMode(mode) {
-  if (!modeConfig[mode]) return;
+function getCitationLinks(response) {
+  const citations = [];
+  const seen = new Set();
 
-  state.mode = mode;
-  const config = modeConfig[mode];
+  for (const item of response.output ?? []) {
+    if (item.type !== "message") continue;
 
-  document.querySelectorAll(".nav-item").forEach((button) => {
-    button.classList.toggle("active", button.dataset.mode === mode);
+    for (const content of item.content ?? []) {
+      for (const annotation of content.annotations ?? []) {
+        if (annotation.type !== "url_citation") continue;
 
-    const arrow = button.querySelector(".nav-arrow");
-    if (arrow) arrow.remove();
+        const url = annotation.url;
 
-    if (button.dataset.mode === mode) {
-      button.insertAdjacentHTML("beforeend", '<span class="nav-arrow">›</span>');
-    }
-  });
+        if (!url || seen.has(url)) continue;
 
-  $("breadcrumbMode").textContent = config.title;
-  $("pageTitle").innerHTML = `${config.pageTitle} <span>${config.pageAccent}</span>`;
-  $("pageSubtitle").textContent = config.subtitle;
-  $("chatModeTitle").textContent = config.title;
-  $("chatModeDescription").textContent = config.description;
-  $("modeIcon").textContent = config.icon;
+        try {
+          const parsed = new URL(url);
 
-  clearChat(false);
+          if (!["https:", "http:"].includes(parsed.protocol)) continue;
 
-  if (window.innerWidth <= 680) {
-    $("sidebar").classList.remove("open");
-  }
-}
+          seen.add(url);
 
-function clearChat(showMessage = true) {
-  state.messages = [];
-  messagesEl.innerHTML = "";
-  introPanel.hidden = false;
-
-  if (showMessage) showToast("Started a fresh study chat.");
-
-  input.focus();
-}
-
-function escapeHtml(text) {
-  return text.replace(/[&<>"']/g, (char) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#039;"
-  })[char]);
-}
-
-// Convert HTTP and HTTPS addresses into safe clickable links.
-function linkify(text) {
-  const urlRegex = /https?:\/\/[^\s<>"']+/gi;
-
-  return text.replace(urlRegex, (matchedUrl) => {
-    let url = matchedUrl;
-    let trailing = "";
-
-    while (/[.,!?;:)\]}]$/.test(url)) {
-      trailing = url.slice(-1) + trailing;
-      url = url.slice(0, -1);
-    }
-
-    try {
-      const parsed = new URL(url);
-
-      if (!["http:", "https:"].includes(parsed.protocol)) {
-        return matchedUrl;
+          citations.push({
+            title: annotation.title || "Source",
+            url: parsed.href
+          });
+        } catch {
+          continue;
+        }
       }
-
-      return `<a href="${escapeHtml(parsed.href)}" target="_blank" rel="noopener noreferrer" class="chat-link">${escapeHtml(url)}</a>${trailing}`;
-    } catch {
-      return matchedUrl;
     }
-  });
-}
-
-function formatMessage(text) {
-  let safe = escapeHtml(text);
-
-  // Preserve code blocks.
-  const codeBlocks = [];
-
-  safe = safe.replace(/```([\s\S]*?)```/g, (_match, code) => {
-    const placeholder = `%%CODEBLOCK${codeBlocks.length}%%`;
-    codeBlocks.push(`<pre><code>${code.trim()}</code></pre>`);
-    return placeholder;
-  });
-
-  // Make URLs clickable.
-  safe = linkify(safe);
-
-  // Basic Markdown support.
-  safe = safe.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
-  safe = safe.replace(/^### (.*)$/gm, "<strong>$1</strong>");
-  safe = safe.replace(/^[-*] (.*)$/gm, "• $1");
-
-  safe = safe.split(/\n{2,}/)
-    .map((part) => `<p>${part.replace(/\n/g, "<br>")}</p>`)
-    .join("");
-
-  // Restore code blocks.
-  safe = safe.replace(/%%CODEBLOCK(\d+)%%/g, (_match, index) => {
-    return codeBlocks[Number(index)];
-  });
-
-  return safe;
-}
-
-function renderMessage(role, content) {
-  const article = document.createElement("article");
-  article.className = `message ${role}`;
-
-  const avatar = role === "assistant" ? "✳" : "S";
-
-  article.innerHTML = `
-    <div class="message-avatar">${avatar}</div>
-    <div class="message-content">${formatMessage(content)}</div>
-  `;
-
-  messagesEl.appendChild(article);
-  chatBody.scrollTop = chatBody.scrollHeight;
-}
-
-function showTyping() {
-  const article = document.createElement("article");
-  article.className = "message assistant";
-  article.id = "typingIndicator";
-
-  article.innerHTML = `
-    <div class="message-avatar">✳</div>
-    <div class="message-content">
-      <div class="typing-dots"><i></i><i></i><i></i></div>
-    </div>
-  `;
-
-  messagesEl.appendChild(article);
-  chatBody.scrollTop = chatBody.scrollHeight;
-}
-
-function removeTyping() {
-  $("typingIndicator")?.remove();
-}
-
-async function sendMessage(prefilledText) {
-  const text = (prefilledText ?? input.value).trim();
-
-  if (!text || state.busy) return;
-
-  if (text.length > 5000) {
-    return showToast("Please keep each message under 5,000 characters.");
   }
 
-  input.value = "";
-  input.style.height = "auto";
-  introPanel.hidden = true;
+  return citations;
+}
 
-  state.messages.push({ role: "user", content: text });
-  renderMessage("user", text);
+app.get("/api/health", (_req, res) => {
+  res.json({
+    ok: true,
+    aiConfigured: Boolean(process.env.OPENAI_API_KEY)
+  });
+});
 
-  state.busy = true;
-  sendBtn.disabled = true;
+app.post("/api/chat", chatLimiter, async (req, res) => {
+  const { mode, messages, grade, subject } = req.body ?? {};
 
-  showTyping();
+  if (!Object.hasOwn(modeInstructions, mode)) {
+    return res.status(400).json({
+      error: "Choose a valid study mode."
+    });
+  }
+
+  if (
+    !Array.isArray(messages) ||
+    messages.length === 0 ||
+    messages.length > 6
+  ) {
+    return res.status(400).json({
+      error: "Send between 1 and 6 recent messages."
+    });
+  }
+
+  const cleanedMessages = [];
+  let totalCharacters = 0;
+
+  for (const message of messages) {
+    if (
+      !message ||
+      !["user", "assistant"].includes(message.role) ||
+      typeof message.content !== "string"
+    ) {
+      return res.status(400).json({
+        error: "The chat message format is invalid."
+      });
+    }
+
+    const content = message.content.trim();
+
+    if (!content || content.length > 4000) {
+      return res.status(400).json({
+        error: "Each message must be between 1 and 4,000 characters."
+      });
+    }
+
+    totalCharacters += content.length;
+
+    if (totalCharacters > 10000) {
+      return res.status(400).json({
+        error: "This conversation is too long. Please start a new chat."
+      });
+    }
+
+    cleanedMessages.push({
+      role: message.role,
+      content
+    });
+  }
+
+  if (!process.env.OPENAI_API_KEY) {
+    return res.status(503).json({
+      error: "The AI connection is not configured."
+    });
+  }
+
+  const safeGrade =
+    typeof grade === "string" ? grade.slice(0, 30) : "Not specified";
+
+  const safeSubject =
+    typeof subject === "string" ? subject.slice(0, 60) : "Not specified";
+
+  const latestUserMessage = [...cleanedMessages]
+    .reverse()
+    .find(message => message.role === "user");
+
+  const shouldSearch = needsWebSearch(
+    latestUserMessage?.content ?? ""
+  );
+
+  const instructions = `${modeInstructions[mode]}
+
+Student level: ${safeGrade}.
+Subject: ${safeSubject}.
+
+General instructions:
+- Adapt explanations to the student's level.
+- Be supportive, accurate, age-appropriate, and honest.
+- Do not request private personal information.
+- Encourage learning, not blind copying.
+- Keep answers focused and avoid unnecessary repetition.
+
+Web research instructions:
+- Use web search only when the student requests external documents, PDFs, exam papers, worksheets, links, or current information.
+- Prioritize official and trustworthy educational sources.
+- For Turkish school materials, prioritize MEB and official government education websites.
+- Never invent URLs, documents, PDFs, or sources.
+- Distinguish an actual PDF from a general webpage.
+- Only call something a direct PDF download if the result identifies it as a PDF.
+- If you cannot find a reliable document, say so.
+- Include source citations.
+- Never claim to have verified a document if you have not.
+- Display full source URLs clearly.`;
+
+  const startedAt = Date.now();
+
+  console.log("[MINDORA] Request started:", {
+    mode,
+    shouldSearch,
+    messageCount: cleanedMessages.length,
+    inputCharacters: totalCharacters,
+    model: MODEL
+  });
 
   try {
-    const response = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        mode: state.mode,
-        messages: state.messages.slice(-14),
-        grade: $("gradeSelect").value,
-        subject: $("subjectSelect").value
-      })
+    const client = new OpenAI({
+      apiKey: process.env.OPENAI_API_KEY,
+      timeout: 60_000,
+      maxRetries: 0
     });
 
-    const data = await response.json().catch(() => ({}));
+    const requestOptions = {
+      model: MODEL,
+      instructions,
+      input: cleanedMessages,
+      max_output_tokens: 800
+    };
 
-    if (!response.ok) {
-      throw new Error(data.error || "Something went wrong. Please try again.");
+    if (shouldSearch) {
+      requestOptions.tools = [
+        {
+          type: "web_search",
+          search_context_size: "low"
+        }
+      ];
+
+      requestOptions.tool_choice = "required";
     }
 
-    const answer = String(data.answer || "").trim();
+    const response = await client.responses.create(requestOptions);
+
+    let answer = response.output_text?.trim();
 
     if (!answer) {
-      throw new Error("The AI returned an empty answer. Please try again.");
+      console.error("[MINDORA] Empty AI response.");
+
+      return res.status(502).json({
+        error: "The AI returned an empty response. Please try again."
+      });
     }
 
-    state.messages.push({ role: "assistant", content: answer });
+    const citations = getCitationLinks(response);
 
-    removeTyping();
-    renderMessage("assistant", answer);
+    if (citations.length > 0) {
+      const sourceSection = citations
+        .map(citation => `${citation.title}: ${citation.url}`)
+        .join("\n");
+
+      answer += `\n\nSources:\n${sourceSection}`;
+    }
+
+    console.log("[MINDORA] Request completed:", {
+      shouldSearch,
+      searchCallFound: (response.output ?? []).some(
+        item => item.type === "web_search_call"
+      ),
+      citationCount: citations.length,
+      inputTokens: response.usage?.input_tokens ?? null,
+      outputTokens: response.usage?.output_tokens ?? null,
+      durationMs: Date.now() - startedAt
+    });
+
+    return res.json({ answer });
 
   } catch (error) {
-    removeTyping();
+    console.error("[MINDORA] OpenAI request failed:", {
+      status: error?.status ?? null,
+      name: error?.name ?? "UnknownError",
+      code: error?.code ?? null,
+      message: String(error?.message ?? "Unknown error").slice(0, 500),
+      requestId: error?.request_id ?? error?.requestID ?? null,
+      durationMs: Date.now() - startedAt
+    });
 
-    const message = error instanceof TypeError
-      ? "I can't reach the study server. Make sure the app is running and try again."
-      : error.message;
+    if (error?.status === 429) {
+      return res.status(429).json({
+        error: "MINDORA is temporarily at its AI rate limit. Please wait before trying again."
+      });
+    }
 
-    renderMessage("assistant", `**A quick setup note:** ${message}`);
-    state.messages.pop();
+    if (error?.name === "APIConnectionTimeoutError") {
+      return res.status(504).json({
+        error: "The request took too long. Please try again."
+      });
+    }
 
-  } finally {
-    state.busy = false;
-    sendBtn.disabled = false;
-    input.focus();
-  }
-}
-
-// Navigation.
-document.querySelectorAll(".nav-item").forEach((button) => {
-  button.addEventListener("click", () => setMode(button.dataset.mode));
-});
-
-// Suggested prompts.
-document.querySelectorAll(".prompt-card").forEach((button) => {
-  button.addEventListener("click", () => sendMessage(button.dataset.prompt));
-});
-
-// Send button.
-sendBtn.addEventListener("click", () => sendMessage());
-
-// Enter to send.
-input.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
-    sendMessage();
+    return res.status(502).json({
+      error: "The AI could not complete that request. Please try again."
+    });
   }
 });
 
-// Automatically resize the input.
-input.addEventListener("input", () => {
-  input.style.height = "auto";
-  input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
-});
-
-// Chat controls.
-$("newChatBtn").addEventListener("click", () => clearChat());
-$("clearChatBtn").addEventListener("click", () => clearChat());
-
-// Mobile menu.
-$("mobileMenu").addEventListener("click", () => {
-  $("sidebar").classList.toggle("open");
-});
-
-document.addEventListener("click", (event) => {
-  if (
-    window.innerWidth <= 680 &&
-    $("sidebar").classList.contains("open") &&
-    !$("sidebar").contains(event.target) &&
-    !$("mobileMenu").contains(event.target)
-  ) {
-    $("sidebar").classList.remove("open");
-  }
+app.listen(PORT, () => {
+  console.log(`MINDORA is running on port ${PORT}`);
 });
